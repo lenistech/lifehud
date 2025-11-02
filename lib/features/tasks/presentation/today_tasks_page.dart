@@ -1,4 +1,3 @@
-import 'package:characters/characters.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +6,7 @@ import '../application/task_providers.dart';
 import '../domain/task_view_models.dart';
 import 'settings_page.dart';
 import 'add_task_sheet.dart';
+import 'task_notes_dialog.dart';
 // ignore_for_file: use_build_context_synchronously
 
 class TodayTasksPage extends ConsumerWidget {
@@ -165,10 +165,10 @@ class _TaskSection extends ConsumerWidget {
   ) async {
     final repo = await ref.read(taskRepositoryProvider.future);
     final messenger = ScaffoldMessenger.of(context);
-    final notes = await _showNotesDialog(
+    final notes = await showTaskNotesDialog(
       context,
       title: 'Edit Notes',
-      initial: task.notes,
+      initialValue: task.notes,
       requireContent: false,
       maxLength: task.noteMaxLength,
     );
@@ -191,10 +191,10 @@ class _TaskSection extends ConsumerWidget {
   ) async {
     final repo = await ref.read(taskRepositoryProvider.future);
     final messenger = ScaffoldMessenger.of(context);
-    final notes = await _showNotesDialog(
+    final notes = await showTaskNotesDialog(
       context,
       title: 'Complete Task',
-      initial: task.notes,
+      initialValue: task.notes,
       requireContent: task.requireNotesOnCompletion,
       maxLength: task.noteMaxLength,
     );
@@ -378,10 +378,10 @@ class _HistoryList extends ConsumerWidget {
   ) async {
     final repo = await ref.read(taskRepositoryProvider.future);
     final messenger = ScaffoldMessenger.of(context);
-    final notes = await _showNotesDialog(
+    final notes = await showTaskNotesDialog(
       context,
       title: 'Edit Notes',
-      initial: item.notes,
+      initialValue: item.notes,
       requireContent: false,
       maxLength: item.noteMaxLength,
     );
@@ -495,60 +495,6 @@ class _TaskErrorView extends StatelessWidget {
       ),
     );
   }
-}
-
-Future<String?> _showNotesDialog(
-  BuildContext context, {
-  required String title,
-  required String initial,
-  required bool requireContent,
-  required int? maxLength,
-}) async {
-  final controller = TextEditingController(text: initial);
-  final result = await showDialog<String>(
-    context: context,
-    builder: (context) {
-      return AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          minLines: 3,
-          maxLines: 5,
-          maxLength: maxLength,
-          maxLengthEnforcement: maxLength != null
-              ? MaxLengthEnforcement.enforced
-              : MaxLengthEnforcement.none,
-          decoration: const InputDecoration(labelText: 'Notes'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (requireContent && controller.text.trim().isEmpty) {
-                return;
-              }
-              if (maxLength != null &&
-                  controller.text.characters.length > maxLength) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Notes cannot exceed $maxLength characters.'),
-                  ),
-                );
-                return;
-              }
-              Navigator.of(context).pop(controller.text.trim());
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      );
-    },
-  );
-  controller.dispose();
-  return result;
 }
 
 String _formatUpcomingList(BuildContext context, List<DateTime> occurrences) {

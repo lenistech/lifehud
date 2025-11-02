@@ -9,7 +9,9 @@ class NativeOverlayController {
   NativeOverlayController._();
 
   static final NativeOverlayController instance = NativeOverlayController._();
-  static const MethodChannel _channel = MethodChannel('lifehud/desktop_overlay');
+  static const MethodChannel _channel = MethodChannel(
+    'lifehud/desktop_overlay',
+  );
 
   bool _visible = false;
 
@@ -49,7 +51,9 @@ class NativeOverlayController {
         await _channel.invokeMethod('update', _encodeConfig(settings));
         return;
       } catch (error, stack) {
-        debugPrint('Failed to update native overlay after retry: $error\n$stack');
+        debugPrint(
+          'Failed to update native overlay after retry: $error\n$stack',
+        );
       }
     } catch (error, stack) {
       debugPrint('Failed to update native overlay: $error\n$stack');
@@ -66,6 +70,18 @@ class NativeOverlayController {
       _visible = false;
     } catch (error, stack) {
       debugPrint('Failed to hide native overlay: $error\n$stack');
+    }
+  }
+
+  Future<void> requestFocus() async {
+    if (!Platform.isMacOS || kIsWeb) {
+      return;
+    }
+
+    try {
+      await _channel.invokeMethod('activate');
+    } catch (error, stack) {
+      debugPrint('Failed to focus native overlay: $error\n$stack');
     }
   }
 

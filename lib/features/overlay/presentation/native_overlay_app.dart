@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../tasks/application/task_providers.dart';
+import '../../tasks/domain/task_view_models.dart';
+import '../../tasks/presentation/task_notes_dialog.dart';
+import '../application/native_overlay_controller.dart';
 import '../application/overlay_providers.dart';
 import '../domain/overlay_settings.dart';
 import 'overlay_task_list.dart';
@@ -21,7 +24,19 @@ class NativeOverlayApp extends StatelessWidget {
         scaffoldBackgroundColor: Colors.transparent,
         canvasColor: Colors.transparent,
       ),
-      home: const NativeOverlayWindow(),
+      home: const NativeOverlayShell(),
+    );
+  }
+}
+
+class NativeOverlayShell extends StatelessWidget {
+  const NativeOverlayShell({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Colors.transparent,
+      body: NativeOverlayWindow(),
     );
   }
 }
@@ -30,7 +45,8 @@ class NativeOverlayWindow extends ConsumerStatefulWidget {
   const NativeOverlayWindow({super.key});
 
   @override
-  ConsumerState<NativeOverlayWindow> createState() => _NativeOverlayWindowState();
+  ConsumerState<NativeOverlayWindow> createState() =>
+      _NativeOverlayWindowState();
 }
 
 class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
@@ -39,6 +55,7 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
   Object? _hoverActivationToken;
   Object? _deactivationToken;
   int _hoverCount = 0;
+  final Set<String> _completingTaskIds = <String>{};
 
   void _handleElementHoverStart() {
     debugPrint('[overlay] hover start (count $_hoverCount)');
@@ -47,7 +64,9 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
     if (_hoverCount == 1) {
       final token = Object();
       _hoverActivationToken = token;
-      debugPrint('[overlay] scheduling activation in ${_currentSettings.hoverActivation}');
+      debugPrint(
+        '[overlay] scheduling activation in ${_currentSettings.hoverActivation}',
+      );
       Future.delayed(_currentSettings.hoverActivation, () {
         if (!mounted) return;
         if (_hoverActivationToken != token) return;
@@ -94,8 +113,9 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
     return SizedBox.expand(
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 250),
-        opacity:
-            _active ? _currentSettings.activeOpacity : _currentSettings.inactiveOpacity,
+        opacity: _active
+            ? _currentSettings.activeOpacity
+            : _currentSettings.inactiveOpacity,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Container(
@@ -115,6 +135,9 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
                         .toList(),
                     onHoverStart: _handleElementHoverStart,
                     onHoverEnd: _handleElementHoverEnd,
+                    interactive: _active,
+                    completingTaskIds: _completingTaskIds,
+                    onComplete: (task) => _completeFromOverlay(context, task),
                   ),
                   loading: () => const SizedBox(
                     height: 80,
@@ -146,5 +169,54 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
     _hoverActivationToken = null;
     _deactivationToken = null;
     super.dispose();
+  }
+
+  Future<void> _completeFromOverlay(
+    BuildContext context,
+    TaskListItem task,
+  ) async {
+    if (_completingTaskIds.contains(task.taskId)) {
+      return;
+    }
+
+    await NativeOverlayController.instance.requestFocus();
+
+    final notes = await showTaskNotesDialog(
+      context,
+      title: 'Complete "${task.label}"',
+      initialValue: task.notes,
+      requireContent: task.requireNotesOnCompletion,
+      maxLength: task.noteMaxLength,
+      confirmLabel: 'Complete',
+    );
+    if (notes == null) {
+      return;
+    }
+
+    setState(() => _completingTaskIds.add(task.taskId));
+
+    try {
+      final repo = await ref.read(taskRepositoryProvider.future);
+      await repo.updateActiveNotes(taskId: task.taskId, notes: notes);
+      await repo.completeTask(taskId: task.taskId);
+      ref.invalidate(dashboardProvider);
+      ref.invalidate(historyProvider);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Task "${task.label}" completed.')),
+      );
+    } on StateError catch (error) {
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (error) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Unable to complete task: $error')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _completingTaskIds.remove(task.taskId));
+      }
+    }
   }
 }

@@ -46,6 +46,16 @@ struct OverlayWindowConfig {
   }
 }
 
+final class OverlayPanel: NSPanel {
+  override var canBecomeKey: Bool {
+    return true
+  }
+
+  override var canBecomeMain: Bool {
+    return false
+  }
+}
+
 final class OverlayWindowController {
   static let shared = OverlayWindowController()
 
@@ -76,7 +86,7 @@ final class OverlayWindowController {
     }
 
     let frame = NSRect(x: 0, y: 0, width: 320, height: 420)
-    let window = NSPanel(
+    let window = OverlayPanel(
       contentRect: frame,
       styleMask: [.borderless],
       backing: .buffered,
@@ -92,11 +102,12 @@ final class OverlayWindowController {
     window.hasShadow = true
     window.hidesOnDeactivate = false
     window.acceptsMouseMovedEvents = true
-    window.becomesKeyOnlyIfNeeded = true
+    window.becomesKeyOnlyIfNeeded = false
     window.ignoresMouseEvents = false
 
     if let overlayController = ensureFlutterController() {
       window.contentViewController = overlayController
+      OverlayChannelRegistrar.shared.configure(for: overlayController)
       overlayController.view.wantsLayer = true
       overlayController.view.layer?.cornerRadius = 12
       overlayController.view.layer?.masksToBounds = false
@@ -107,6 +118,12 @@ final class OverlayWindowController {
 
     panel = window
     return window
+  }
+
+  func activate() {
+    let window = providePanel()
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
   }
 
   private func updateFrame(window: NSPanel, config: OverlayWindowConfig) {
@@ -171,6 +188,9 @@ final class OverlayChannelRegistrar {
         result(nil)
       case "hide":
         OverlayWindowController.shared.hide()
+        result(nil)
+      case "activate":
+        OverlayWindowController.shared.activate()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
