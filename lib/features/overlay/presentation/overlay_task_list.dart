@@ -8,6 +8,7 @@ import '../../tasks/domain/task_view_models.dart';
 class OverlayTaskList extends StatelessWidget {
   const OverlayTaskList({
     super.key,
+    required this.completedToday,
     required this.tasks,
     required this.onHoverStart,
     required this.onHoverEnd,
@@ -16,6 +17,7 @@ class OverlayTaskList extends StatelessWidget {
     required this.onComplete,
   });
 
+  final List<CompletedTaskListItem> completedToday;
   final List<TaskListItem> tasks;
   final VoidCallback onHoverStart;
   final VoidCallback onHoverEnd;
@@ -38,7 +40,10 @@ class OverlayTaskList extends StatelessWidget {
         Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.white) ??
         const TextStyle(color: Colors.white, fontSize: 14);
 
-    if (tasks.isEmpty) {
+    final hasActive = tasks.isNotEmpty;
+    final hasCompleted = completedToday.isNotEmpty;
+
+    if (!hasActive && !hasCompleted) {
       return _HoverRegion(
         onEnter: onHoverStart,
         onExit: onHoverEnd,
@@ -61,6 +66,16 @@ class OverlayTaskList extends StatelessWidget {
             child: Text('Life Hud', style: titleStyle),
           ),
           const SizedBox(height: 8),
+          if (hasCompleted)
+            ...completedToday.map(
+              (item) => _CompletedTile(
+                item: item,
+                bodyStyle: bodyStyle,
+                onHoverStart: onHoverStart,
+                onHoverEnd: onHoverEnd,
+              ),
+            ),
+          if (hasCompleted && hasActive) const SizedBox(height: 8),
           ...tasks.map(
             (task) => OverlayTaskTile(
               task: task,
@@ -208,6 +223,62 @@ class _HoverRegion extends StatelessWidget {
         onExit();
       },
       child: child,
+    );
+  }
+}
+
+class _CompletedTile extends StatelessWidget {
+  const _CompletedTile({
+    required this.item,
+    required this.bodyStyle,
+    required this.onHoverStart,
+    required this.onHoverEnd,
+  });
+
+  final CompletedTaskListItem item;
+  final TextStyle bodyStyle;
+  final VoidCallback onHoverStart;
+  final VoidCallback onHoverEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final completedLocal = item.completedAt.toLocal();
+    final timeLabel =
+        '${completedLocal.hour.toString().padLeft(2, '0')}:${completedLocal.minute.toString().padLeft(2, '0')}';
+
+    return _HoverRegion(
+      onEnter: onHoverStart,
+      onExit: onHoverEnd,
+      cursor: SystemMouseCursors.basic,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.check_circle, size: 16, color: Colors.white38),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.label,
+                  style: bodyStyle.copyWith(
+                    color: Colors.white60,
+                    decoration: TextDecoration.lineThrough,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  'Completed $timeLabel',
+                  style: bodyStyle.copyWith(
+                    color: Colors.white38,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -109,6 +109,7 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
     );
 
     final dashboard = ref.watch(dashboardProvider);
+    final history = ref.watch(historyProvider);
 
     return SizedBox.expand(
       child: AnimatedOpacity(
@@ -128,16 +129,47 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
               child: Padding(
                 padding: const EdgeInsets.all(8),
                 child: dashboard.when(
-                  data: (model) => OverlayTaskList(
-                    tasks: model.dueToday
-                        .followedBy(model.upcoming)
-                        .take(_currentSettings.maxVisibleTasks)
-                        .toList(),
-                    onHoverStart: _handleElementHoverStart,
-                    onHoverEnd: _handleElementHoverEnd,
-                    interactive: _active,
-                    completingTaskIds: _completingTaskIds,
-                    onComplete: (task) => _completeFromOverlay(context, task),
+                  data: (model) => history.when(
+                    data: (historyItems) {
+                      final nowLocal = DateTime.now().toLocal();
+                      final completedToday = historyItems
+                          .where(
+                            (item) => _isSameCalendarDay(
+                              nowLocal,
+                              item.completedAt.toLocal(),
+                            ),
+                          )
+                          .toList()
+                        ..sort(
+                          (a, b) => b.completedAt.compareTo(a.completedAt),
+                        );
+
+                      final maxVisible = _currentSettings.maxVisibleTasks;
+                      final clippedCompleted = completedToday.take(maxVisible).toList();
+                      final remainingSlots =
+                          (maxVisible - clippedCompleted.length).clamp(0, maxVisible);
+                      final activeTasks = model.dueToday
+                          .followedBy(model.upcoming)
+                          .take(remainingSlots)
+                          .toList();
+
+                      return OverlayTaskList(
+                        completedToday: clippedCompleted,
+                        tasks: activeTasks,
+                        onHoverStart: _handleElementHoverStart,
+                        onHoverEnd: _handleElementHoverEnd,
+                        interactive: _active,
+                        completingTaskIds: _completingTaskIds,
+                        onComplete: (task) => _completeFromOverlay(context, task),
+                      );
+                    },
+                    loading: () => const SizedBox(
+                      height: 80,
+                      child: Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                    error: (error, stack) => _OverlayError(error: error),
                   ),
                   loading: () => const SizedBox(
                     height: 80,
@@ -145,16 +177,7 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   ),
-                  error: (error, stack) => SizedBox(
-                    height: 80,
-                    child: Center(
-                      child: Text(
-                        'Overlay unavailable\n$error',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ),
+                  error: (error, stack) => _OverlayError(error: error),
                 ),
               ),
             ),
@@ -219,4 +242,28 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
       }
     }
   }
+}
+
+class _OverlayError extends StatelessWidget {
+  const _OverlayError({required this.error});
+
+  final Object error;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 80,
+      child: Center(
+        child: Text(
+          'Overlay unavailable\n$error',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    );
+  }
+}
+
+bool _isSameCalendarDay(DateTime a, DateTime b) {
+  return a.year == b.year && a.month == b.month && a.day == b.day;
 }
