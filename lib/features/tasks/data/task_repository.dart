@@ -38,6 +38,17 @@ abstract class TaskRepository {
     bool requireNotesOnCompletion,
     int? noteMaxLength,
   });
+  Future<EditableTask> loadEditableTask(String taskId);
+  Future<void> updateTask({
+    required String taskId,
+    required String label,
+    String? description,
+    required String timeZone,
+    required ScheduleDefinition schedule,
+    required DateTime initialDueDateUtc,
+    required bool requireNotesOnCompletion,
+    int? noteMaxLength,
+  });
 }
 
 class FileTaskRepository implements TaskRepository {
@@ -263,6 +274,117 @@ class FileTaskRepository implements TaskRepository {
         occurrence: occurrence,
         reference: now,
       ),
+    );
+  }
+
+  @override
+  Future<EditableTask> loadEditableTask(String taskId) async {
+    final envelope = await _configStore.loadOrCreate();
+    final task = envelope.tasks.firstWhere(
+      (element) => element.id == taskId,
+      orElse: () => throw StateError('Task not found: $taskId'),
+    );
+
+    TaskOccurrence? occurrence;
+    final activeFile = await _resolveActiveFile(taskId);
+    if (await activeFile.exists()) {
+      try {
+        final map =
+            jsonDecode(await activeFile.readAsString()) as Map<String, dynamic>;
+        occurrence = TaskOccurrence.fromJson(map);
+      } catch (_) {
+        occurrence = null;
+      }
+    }
+
+    return EditableTask(definition: task, activeOccurrence: occurrence);
+  }
+
+  @override
+  Future<void> updateTask({
+    required String taskId,
+    required String label,
+    String? description,
+    required String timeZone,
+    required ScheduleDefinition schedule,
+    required DateTime initialDueDateUtc,
+    required bool requireNotesOnCompletion,
+    int? noteMaxLength,
+  }) async {
+    initializeTimeZonesIfNeeded();
+    final now = DateTime.now().toUtc();
+    final envelope = await _configStore.loadOrCreate();
+    final index = envelope.tasks.indexWhere((task) => task.id == taskId);
+    if (index == -1) {
+      throw StateError('Task not found: $taskId');
+    }
+
+    final existing = envelope.tasks[index];
+    final sanitizedLabel = label.trim().isEmpty
+        ? 'Untitled Task'
+        : label.trim();
+    final sanitizedDescription = description?.trim() ?? '';
+    final fallbackSlug = existing.slug.isNotEmpty
+        ? existing.slug
+        : (existing.id.length >= 8 ? existing.id.substring(0, 8) : existing.id);
+    final slug = _slugify(sanitizedLabel, fallback: fallbackSlug);
+    final maxLength =
+        noteMaxLength ?? existing.notes.maxLength ?? _defaultNoteLength;
+
+    final updatedTask = TaskDefinition(
+      id: existing.id,
+      slug: slug,
+      label: sanitizedLabel,
+      description: sanitizedDescription,
+      enabled: existing.enabled,
+      timeZone: timeZone,
+      schedule: schedule,
+      display: existing.display,
+      notes: NotesDefinition(
+        requireOnCompletion: requireNotesOnCompletion,
+        maxLength: maxLength,
+      ),
+      metadata: TaskMetadata(
+        createdAt: existing.metadata.createdAt,
+        createdDeviceId: existing.metadata.createdDeviceId,
+        updatedAt: now,
+        updatedDeviceId: _deviceInfo.deviceId,
+      ),
+    );
+
+    final tasks = [...envelope.tasks];
+    tasks[index] = updatedTask;
+
+    final updatedEnvelope = TaskConfigEnvelope(
+      version: envelope.version,
+      generatedAt: now,
+      generatedDeviceId: _deviceInfo.deviceId,
+      tasks: tasks,
+    );
+
+    await _configStore.save(updatedEnvelope);
+
+    final activeFile = await _resolveActiveFile(taskId);
+    TaskOccurrence? existingOccurrence;
+    if (await activeFile.exists()) {
+      try {
+        final map =
+            jsonDecode(await activeFile.readAsString()) as Map<String, dynamic>;
+        existingOccurrence = TaskOccurrence.fromJson(map);
+      } catch (_) {
+        existingOccurrence = null;
+      }
+    }
+
+    final nextOccurrence = _buildUpdatedOccurrence(
+      task: updatedTask,
+      existing: existingOccurrence,
+      initialDueCandidateUtc: initialDueDateUtc,
+    );
+
+    await writeJsonAtomically(
+      target: activeFile,
+      json: nextOccurrence.toJson(),
     );
   }
 
@@ -523,6 +645,48 @@ class FileTaskRepository implements TaskRepository {
         lastUpdatedAt: now,
         lastUpdatedDeviceId: _deviceInfo.deviceId,
       ),
+    );
+  }
+
+  TaskOccurrence _buildUpdatedOccurrence({
+    required TaskDefinition task,
+    TaskOccurrence? existing,
+    required DateTime initialDueCandidateUtc,
+  }) {
+    final now = DateTime.now().toUtc();
+    DateTime dueAt = initialDueCandidateUtc;
+    if (task.schedule.type == ScheduleType.single) {
+      if (task.schedule.dueDate != null) {
+        dueAt = task.schedule.dueDate!;
+      }
+    } else {
+      try {
+        if (dueAt.isBefore(now)) {
+          dueAt = initialDueUtc(task, now);
+        }
+      } catch (_) {
+        dueAt = initialDueUtc(task, now);
+      }
+    }
+
+    final history = existing?.history;
+    final updatedHistory = OccurrenceHistory(
+      createdAt: history?.createdAt ?? now,
+      createdDeviceId: history?.createdDeviceId ?? _deviceInfo.deviceId,
+      generatedBy: history?.generatedBy ?? 'edit-task',
+      generatedByDeviceId: history?.generatedByDeviceId ?? _deviceInfo.deviceId,
+      lastUpdatedAt: now,
+      lastUpdatedDeviceId: _deviceInfo.deviceId,
+    );
+
+    return TaskOccurrence(
+      taskId: task.id,
+      occurrenceId: existing?.occurrenceId ?? _uuid.v7(),
+      status: existing?.status ?? 'pending',
+      dueAt: dueAt,
+      lastShownOpacity: existing?.lastShownOpacity ?? 1.0,
+      notes: existing?.notes ?? '',
+      history: updatedHistory,
     );
   }
 

@@ -55,6 +55,98 @@ void main() {
       expect(refreshed.dueToday, isEmpty);
     });
 
+    test('loadEditableTask and updateTask rewrite configuration', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'lifehud_edit_task',
+      );
+      addTearDown(() => tempDir.delete(recursive: true));
+
+      final paths = await LifeHudPaths.initialize(overrideRoot: tempDir);
+      final deviceInfo = await DeviceInfoStore(
+        paths: paths,
+      ).loadOrCreate(appVersion: AppInfo.version);
+      final configStore = TaskConfigStore(paths: paths, deviceInfo: deviceInfo);
+      final repository = FileTaskRepository(
+        paths: paths,
+        deviceInfo: deviceInfo,
+        configStore: configStore,
+      );
+
+      final now = DateTime.now().toUtc();
+      final initialDue = now.add(const Duration(days: 1));
+      final initialSchedule = ScheduleDefinition(
+        type: ScheduleType.single,
+        dueDate: initialDue,
+        startDate: initialDue,
+        endDate: null,
+        cron: null,
+        skipHolidays: false,
+        exceptions: const [],
+      );
+
+      final created = await repository.createTask(
+        label: 'Test Task',
+        description: 'Original description',
+        timeZone: 'UTC',
+        schedule: initialSchedule,
+        initialDueDateUtc: initialDue,
+        requireNotesOnCompletion: false,
+        noteMaxLength: 900,
+      );
+
+      final editable = await repository.loadEditableTask(created.taskId);
+      expect(editable.definition.label, 'Test Task');
+      expect(editable.activeOccurrence, isNotNull);
+
+      final updatedDue = now.add(const Duration(days: 3));
+      final updatedSchedule = ScheduleDefinition(
+        type: ScheduleType.single,
+        dueDate: updatedDue,
+        startDate: updatedDue,
+        endDate: null,
+        cron: null,
+        skipHolidays: false,
+        exceptions: const [],
+      );
+
+      await repository.updateTask(
+        taskId: created.taskId,
+        label: 'Updated Task',
+        description: 'Updated description',
+        timeZone: 'America/New_York',
+        schedule: updatedSchedule,
+        initialDueDateUtc: updatedDue,
+        requireNotesOnCompletion: true,
+        noteMaxLength: 1200,
+      );
+
+      final after = await repository.loadEditableTask(created.taskId);
+      expect(after.definition.label, 'Updated Task');
+      expect(after.definition.description, 'Updated description');
+      expect(after.definition.timeZone, 'America/New_York');
+      expect(after.definition.notes.requireOnCompletion, isTrue);
+      expect(after.definition.notes.maxLength, 1200);
+      expect(after.definition.schedule.dueDate, updatedDue);
+      expect(
+        after.definition.metadata.updatedAt.isAfter(
+          editable.definition.metadata.updatedAt,
+        ),
+        isTrue,
+      );
+
+      final occurrence = after.activeOccurrence;
+      expect(occurrence, isNotNull);
+      expect(occurrence!.dueAt.toUtc(), updatedDue);
+
+      final envelope = await configStore.loadOrCreate();
+      final stored = envelope.tasks.firstWhere(
+        (task) => task.id == created.taskId,
+      );
+      expect(stored.label, 'Updated Task');
+      expect(stored.notes.requireOnCompletion, isTrue);
+      expect(stored.notes.maxLength, 1200);
+    });
+
     test('requires notes before completion when configured', () async {
       final tempDir = await Directory.systemTemp.createTemp(
         'lifehud_require_notes',

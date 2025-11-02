@@ -15,6 +15,8 @@ enum TaskRecurrencePreset { daily, weekly, monthly }
 
 enum MonthlyRecurrenceMode { dayOfMonth, nthWeekday }
 
+enum TaskEditorOutcome { created, updated }
+
 const List<String> _supportedTimeZones = [
   'UTC',
   'America/New_York',
@@ -80,7 +82,11 @@ String inferDefaultTimeZone({String? timeZoneName, Duration? offset}) {
 }
 
 class AddTaskSheet extends ConsumerStatefulWidget {
-  const AddTaskSheet({super.key});
+  const AddTaskSheet({super.key, this.initialData});
+
+  final EditableTask? initialData;
+
+  bool get isEditing => initialData != null;
 
   @override
   ConsumerState<AddTaskSheet> createState() => _AddTaskSheetState();
@@ -94,8 +100,11 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   final TextEditingController _monthlyDayController = TextEditingController();
   final TextEditingController _cronController = TextEditingController();
 
+  bool get _isEditing => widget.isEditing;
+
   late DateTime _selectedDateTime;
   String _selectedTimeZone = _supportedTimeZones.first;
+  late List<String> _timeZoneOptions;
   bool _requireNotes = false;
   bool _isRecurring = false;
   bool _useAdvancedCron = false;
@@ -117,6 +126,13 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   void initState() {
     super.initState();
     initializeTimeZonesIfNeeded();
+    _timeZoneOptions = List<String>.of(_supportedTimeZones);
+
+    final editing = widget.initialData;
+    if (editing != null) {
+      _initializeFromEditable(editing);
+      return;
+    }
 
     final now = DateTime.now();
     final roundedNow = DateTime(now.year, now.month, now.day, now.hour);
@@ -126,7 +142,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
       timeZoneName: DateTime.now().timeZoneName,
       offset: DateTime.now().timeZoneOffset,
     );
-    if (_supportedTimeZones.contains(inferred)) {
+    if (_timeZoneOptions.contains(inferred)) {
       _selectedTimeZone = inferred;
     }
 
@@ -139,6 +155,9 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   }
 
   Future<void> _loadPreferences() async {
+    if (_isEditing) {
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     final storedTz = prefs.getString(_prefsKeyTimezone);
     final recurringEnabled = prefs.getBool(_prefsKeyRecurringEnabled);
@@ -158,7 +177,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
 
     setState(() {
       _prefs = prefs;
-      if (storedTz != null && _supportedTimeZones.contains(storedTz)) {
+      if (storedTz != null && _timeZoneOptions.contains(storedTz)) {
         _selectedTimeZone = storedTz;
       }
       if (recurringEnabled != null) {
@@ -188,8 +207,9 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
         _cronTouched = true;
       }
       if (monthlyNthEnabled != null) {
-        _monthlyMode =
-            monthlyNthEnabled ? MonthlyRecurrenceMode.nthWeekday : MonthlyRecurrenceMode.dayOfMonth;
+        _monthlyMode = monthlyNthEnabled
+            ? MonthlyRecurrenceMode.nthWeekday
+            : MonthlyRecurrenceMode.dayOfMonth;
       }
       if (monthlyNthIndex != null) {
         _monthlyNthIndex = monthlyNthIndex.clamp(0, 4);
@@ -200,7 +220,56 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
     });
   }
 
+  void _initializeFromEditable(EditableTask editable) {
+    final definition = editable.definition;
+    final occurrence = editable.activeOccurrence;
+
+    final fallbackUtc = definition.schedule.dueDate ?? DateTime.now().toUtc();
+    final dueUtc = occurrence?.dueAt ?? fallbackUtc;
+    final dueLocal = dueUtc.toLocal();
+    _selectedDateTime = DateTime(
+      dueLocal.year,
+      dueLocal.month,
+      dueLocal.day,
+      dueLocal.hour,
+      dueLocal.minute,
+    );
+
+    if (!_timeZoneOptions.contains(definition.timeZone)) {
+      _timeZoneOptions = [..._timeZoneOptions, definition.timeZone];
+    }
+    _selectedTimeZone = definition.timeZone;
+
+    _labelController.text = definition.label;
+    _descriptionController.text = definition.description;
+    _requireNotes = definition.notes.requireOnCompletion;
+    _noteLengthController.text = definition.notes.maxLength?.toString() ?? '';
+
+    _isRecurring = definition.schedule.type == ScheduleType.recurring;
+    _recurrencePreset = TaskRecurrencePreset.daily;
+    _weeklySelection = {_cronWeekdayFromDateTime(_selectedDateTime)};
+    _monthlyMode = MonthlyRecurrenceMode.dayOfMonth;
+    _monthlyDayController.text = _selectedDateTime.day.toString();
+    _monthlyNthWeekday = _cronWeekdayFromDateTime(_selectedDateTime);
+    _monthlyNthIndex = ((_selectedDateTime.day - 1) ~/ 7).clamp(0, 4);
+
+    if (_isRecurring) {
+      final cron = definition.schedule.cron ?? '';
+      _cronController.text = cron;
+      final recognized = _tryPopulateRecurrenceFromSchedule(cron: cron);
+      _useAdvancedCron = !recognized;
+      if (!recognized) {
+        _cronTouched = true;
+      }
+    } else {
+      _useAdvancedCron = false;
+    }
+  }
+
   Future<void> _persistPreferences() async {
+    if (_isEditing) {
+      return;
+    }
     final prefs = _prefs ?? await SharedPreferences.getInstance();
     await prefs.setString(_prefsKeyTimezone, _selectedTimeZone);
     await prefs.setBool(_prefsKeyRecurringEnabled, _isRecurring);
@@ -238,6 +307,10 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
   Widget build(BuildContext context) {
     final viewInsets = MediaQuery.of(context).viewInsets.bottom;
     final zonedDue = _currentZonedDue();
+    final isEditing = _isEditing;
+    final headerLabel = isEditing ? 'Edit Task' : 'Add Task';
+    final actionLabel = isEditing ? 'Update Task' : 'Create Task';
+    final actionIcon = isEditing ? Icons.save_outlined : Icons.check;
 
     return SafeArea(
       child: Padding(
@@ -254,7 +327,10 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Add Task', style: Theme.of(context).textTheme.titleLarge),
+                Text(
+                  headerLabel,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
                 const SizedBox(height: 16),
                 _buildLabelField(),
                 const SizedBox(height: 12),
@@ -319,8 +395,8 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
                               height: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.check),
-                      label: const Text('Create Task'),
+                          : Icon(actionIcon),
+                      label: Text(actionLabel),
                       onPressed: _saving ? null : () => _submit(context),
                     ),
                   ],
@@ -367,7 +443,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
     return DropdownButtonFormField<String>(
       value: _selectedTimeZone,
       decoration: const InputDecoration(labelText: 'Time zone'),
-      items: _supportedTimeZones
+      items: _timeZoneOptions
           .map((zone) => DropdownMenuItem(value: zone, child: Text(zone)))
           .toList(),
       onChanged: (value) {
@@ -548,7 +624,9 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
                     Expanded(
                       child: DropdownButtonFormField<int>(
                         value: _monthlyNthIndex,
-                        decoration: const InputDecoration(labelText: 'Which week'),
+                        decoration: const InputDecoration(
+                          labelText: 'Which week',
+                        ),
                         items: List.generate(
                           _nthLabels.length,
                           (index) => DropdownMenuItem(
@@ -711,7 +789,9 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
               monthlyDay = int.tryParse(_monthlyDayController.text.trim());
               if (monthlyDay == null || monthlyDay < 1 || monthlyDay > 31) {
                 messenger.showSnackBar(
-                  const SnackBar(content: Text('Enter a day between 1 and 31.')),
+                  const SnackBar(
+                    content: Text('Enter a day between 1 and 31.'),
+                  ),
                 );
                 setState(() => _saving = false);
                 return;
@@ -730,27 +810,47 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
     );
 
     final initialDueUtc = zonedDue.toUtc();
+    final trimmedLabel = _labelController.text.trim();
 
     try {
-      await repo.createTask(
-        label: _labelController.text,
-        description: _descriptionController.text,
-        timeZone: _selectedTimeZone,
-        schedule: schedule,
-        initialDueDateUtc: initialDueUtc,
-        requireNotesOnCompletion: _requireNotes,
-        noteMaxLength: noteLength,
-      );
-      await _persistPreferences();
-      if (!mounted) return;
-      ref.invalidate(dashboardProvider);
-      ref.invalidate(historyProvider);
-      Navigator.of(context).pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Task "${_labelController.text.trim()}" created.'),
-        ),
-      );
+      if (!_isEditing) {
+        await repo.createTask(
+          label: _labelController.text,
+          description: _descriptionController.text,
+          timeZone: _selectedTimeZone,
+          schedule: schedule,
+          initialDueDateUtc: initialDueUtc,
+          requireNotesOnCompletion: _requireNotes,
+          noteMaxLength: noteLength,
+        );
+        await _persistPreferences();
+        if (!mounted) return;
+        ref.invalidate(dashboardProvider);
+        ref.invalidate(historyProvider);
+        Navigator.of(context).pop(TaskEditorOutcome.created);
+        messenger.showSnackBar(
+          SnackBar(content: Text('Task "$trimmedLabel" created.')),
+        );
+      } else {
+        final taskId = widget.initialData!.definition.id;
+        await repo.updateTask(
+          taskId: taskId,
+          label: _labelController.text,
+          description: _descriptionController.text,
+          timeZone: _selectedTimeZone,
+          schedule: schedule,
+          initialDueDateUtc: initialDueUtc,
+          requireNotesOnCompletion: _requireNotes,
+          noteMaxLength: noteLength,
+        );
+        if (!mounted) return;
+        ref.invalidate(dashboardProvider);
+        ref.invalidate(historyProvider);
+        Navigator.of(context).pop(TaskEditorOutcome.updated);
+        messenger.showSnackBar(
+          SnackBar(content: Text('Task "$trimmedLabel" updated.')),
+        );
+      }
     } on StateError catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
       setState(() => _saving = false);
@@ -760,6 +860,94 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
       );
       setState(() => _saving = false);
     }
+  }
+
+  bool _tryPopulateRecurrenceFromSchedule({required String cron}) {
+    final trimmed = cron.trim();
+    if (trimmed.isEmpty) {
+      return false;
+    }
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length != 5) {
+      return false;
+    }
+
+    final minutePart = parts[0];
+    final hourPart = parts[1];
+    final dayOfMonthPart = parts[2];
+    final monthPart = parts[3];
+    final dayOfWeekPart = parts[4];
+
+    final minute = int.tryParse(minutePart);
+    final hour = int.tryParse(hourPart);
+    if (minute != null && hour != null) {
+      _selectedDateTime = DateTime(
+        _selectedDateTime.year,
+        _selectedDateTime.month,
+        _selectedDateTime.day,
+        hour,
+        minute,
+      );
+    }
+
+    if (monthPart != '*') {
+      return false;
+    }
+
+    bool isWildcard(String value) => value == '*' || value == '?';
+
+    final dayOfMonthWildcard = isWildcard(dayOfMonthPart);
+    final dayOfWeekWildcard = isWildcard(dayOfWeekPart);
+
+    if (dayOfMonthWildcard && dayOfWeekWildcard) {
+      _recurrencePreset = TaskRecurrencePreset.daily;
+      return true;
+    }
+
+    if (dayOfMonthWildcard && !dayOfWeekWildcard) {
+      final segments = dayOfWeekPart.split(',');
+      final parsed = <int>{};
+      for (final segment in segments) {
+        final value = int.tryParse(segment.trim());
+        if (value == null || value < 0 || value > 6) {
+          return false;
+        }
+        parsed.add(value);
+      }
+      if (parsed.isEmpty) {
+        return false;
+      }
+      _recurrencePreset = TaskRecurrencePreset.weekly;
+      _weeklySelection = parsed;
+      return true;
+    }
+
+    if (!dayOfMonthWildcard && dayOfWeekWildcard) {
+      final day = int.tryParse(dayOfMonthPart);
+      if (day == null || day < 1 || day > 31) {
+        return false;
+      }
+      _recurrencePreset = TaskRecurrencePreset.monthly;
+      _monthlyMode = MonthlyRecurrenceMode.dayOfMonth;
+      _monthlyDayController.text = day.toString();
+      return true;
+    }
+
+    if (!dayOfMonthWildcard && !dayOfWeekWildcard) {
+      final ranges = ['1-7', '8-14', '15-21', '22-28', '29-31'];
+      final index = ranges.indexOf(dayOfMonthPart);
+      final weekday = int.tryParse(dayOfWeekPart);
+      if (index == -1 || weekday == null || weekday < 0 || weekday > 6) {
+        return false;
+      }
+      _recurrencePreset = TaskRecurrencePreset.monthly;
+      _monthlyMode = MonthlyRecurrenceMode.nthWeekday;
+      _monthlyNthIndex = index;
+      _monthlyNthWeekday = weekday;
+      return true;
+    }
+
+    return false;
   }
 
   ScheduleDefinition _buildSchedule({
@@ -805,11 +993,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
         return _cronSchedule(cron, zonedDue);
       case TaskRecurrencePreset.monthly:
         if (_monthlyMode == MonthlyRecurrenceMode.nthWeekday) {
-          final cron = _cronForMonthlyNth(
-            zonedDue,
-            minute: minute,
-            hour: hour,
-          );
+          final cron = _cronForMonthlyNth(zonedDue, minute: minute, hour: hour);
           return _cronSchedule(cron, zonedDue);
         }
         final day =
@@ -861,11 +1045,7 @@ class _AddTaskSheetState extends ConsumerState<AddTaskSheet> {
         return '$minute $hour * * ${days.join(',')}';
       case TaskRecurrencePreset.monthly:
         if (_monthlyMode == MonthlyRecurrenceMode.nthWeekday) {
-          return _cronForMonthlyNth(
-            zonedDue,
-            minute: minute,
-            hour: hour,
-          );
+          return _cronForMonthlyNth(zonedDue, minute: minute, hour: hour);
         }
         final day =
             int.tryParse(_monthlyDayController.text.trim()) ??

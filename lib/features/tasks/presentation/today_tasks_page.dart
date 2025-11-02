@@ -118,7 +118,7 @@ class _AddTaskFab extends StatelessWidget {
     return FloatingActionButton.extended(
       icon: const Icon(Icons.add_task_outlined),
       label: const Text('Add Task'),
-      onPressed: () => showModalBottomSheet<void>(
+      onPressed: () => showModalBottomSheet<TaskEditorOutcome?>(
         context: context,
         isScrollControlled: true,
         builder: (context) => const AddTaskSheet(),
@@ -149,6 +149,7 @@ class _TaskSection extends ConsumerWidget {
           ...tasks.map(
             (task) => _TaskTile(
               task: task,
+              onEditConfig: () => _editTask(context, ref, task),
               onEditNotes: () => _editActiveNotes(context, ref, task),
               onComplete: () => _completeTask(context, ref, task),
             ),
@@ -211,16 +212,42 @@ class _TaskSection extends ConsumerWidget {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
   }
+
+  Future<void> _editTask(
+    BuildContext context,
+    WidgetRef ref,
+    TaskListItem task,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final repo = await ref.read(taskRepositoryProvider.future);
+      final editable = await repo.loadEditableTask(task.taskId);
+      if (!context.mounted) return;
+      await showModalBottomSheet<TaskEditorOutcome?>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => AddTaskSheet(initialData: editable),
+      );
+    } on StateError catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Unable to load task: $error')),
+      );
+    }
+  }
 }
 
 class _TaskTile extends StatelessWidget {
   const _TaskTile({
     required this.task,
+    required this.onEditConfig,
     required this.onEditNotes,
     required this.onComplete,
   });
 
   final TaskListItem task;
+  final VoidCallback onEditConfig;
   final VoidCallback onEditNotes;
   final VoidCallback onComplete;
 
@@ -256,6 +283,11 @@ class _TaskTile extends StatelessWidget {
             spacing: 8,
             children: [
               IconButton(
+                tooltip: 'Edit task',
+                icon: const Icon(Icons.settings_outlined),
+                onPressed: onEditConfig,
+              ),
+              IconButton(
                 tooltip: 'Edit notes',
                 icon: const Icon(Icons.edit_note_outlined),
                 onPressed: onEditNotes,
@@ -278,7 +310,6 @@ class _TaskTile extends StatelessWidget {
     }
     return 'in ${task.daysUntilDue} day(s)';
   }
-
 }
 
 class _HistoryTab extends ConsumerWidget {
@@ -416,7 +447,8 @@ class _HistoryList extends ConsumerWidget {
                   'Next runs: ${_formatUpcomingList(sheetContext, item.upcomingOccurrences)}',
                   style: Theme.of(sheetContext).textTheme.bodyMedium,
                 ),
-              if (item.upcomingOccurrences.isNotEmpty) const SizedBox(height: 12),
+              if (item.upcomingOccurrences.isNotEmpty)
+                const SizedBox(height: 12),
               Text('Notes', style: Theme.of(sheetContext).textTheme.labelLarge),
               const SizedBox(height: 4),
               Text(item.notes.isEmpty ? '—' : item.notes),
@@ -519,21 +551,21 @@ Future<String?> _showNotesDialog(
   return result;
 }
 
-String _formatUpcomingList(
-  BuildContext context,
-  List<DateTime> occurrences,
-) {
+String _formatUpcomingList(BuildContext context, List<DateTime> occurrences) {
   if (occurrences.isEmpty) {
     return '—';
   }
   final localizations = MaterialLocalizations.of(context);
-  final formatted = occurrences.take(3).map((utc) {
-    final local = utc.toLocal();
-    final date = localizations.formatShortDate(local);
-    final time = localizations.formatTimeOfDay(
-      TimeOfDay.fromDateTime(local),
-    );
-    return '$date $time';
-  }).join(', ');
+  final formatted = occurrences
+      .take(3)
+      .map((utc) {
+        final local = utc.toLocal();
+        final date = localizations.formatShortDate(local);
+        final time = localizations.formatTimeOfDay(
+          TimeOfDay.fromDateTime(local),
+        );
+        return '$date $time';
+      })
+      .join(', ');
   return formatted.isEmpty ? '—' : formatted;
 }

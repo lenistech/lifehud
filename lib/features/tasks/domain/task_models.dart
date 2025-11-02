@@ -94,6 +94,13 @@ class TaskDefinition {
   );
 }
 
+class EditableTask {
+  EditableTask({required this.definition, this.activeOccurrence});
+
+  final TaskDefinition definition;
+  final TaskOccurrence? activeOccurrence;
+}
+
 class ScheduleDefinition {
   const ScheduleDefinition({
     required this.type,
