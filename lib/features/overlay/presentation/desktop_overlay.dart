@@ -7,9 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../tasks/application/task_providers.dart';
-import '../../tasks/domain/task_view_models.dart';
+import '../application/native_overlay_controller.dart';
 import '../application/overlay_providers.dart';
 import '../domain/overlay_settings.dart';
+import 'overlay_task_list.dart';
 
 class DesktopOverlayShell extends ConsumerStatefulWidget {
   const DesktopOverlayShell({super.key});
@@ -24,10 +25,14 @@ class _DesktopOverlayShellState extends ConsumerState<DesktopOverlayShell> {
   bool _active = false;
   Timer? _activationTimer;
   OverlaySettings _currentSettings = OverlaySettings.defaultSettings;
+  bool _nativeOverlayInitialized = false;
 
   @override
   void dispose() {
     _activationTimer?.cancel();
+    if (Platform.isMacOS && !kIsWeb) {
+      unawaited(NativeOverlayController.instance.hide());
+    }
     super.dispose();
   }
 
@@ -53,7 +58,12 @@ class _DesktopOverlayShellState extends ConsumerState<DesktopOverlayShell> {
   Widget build(BuildContext context) {
     final settingsAsync = ref.watch(overlaySettingsProvider);
     settingsAsync.when(
-      data: (settings) => _currentSettings = settings,
+      data: (settings) {
+        _currentSettings = settings;
+        if (Platform.isMacOS && !kIsWeb) {
+          unawaited(_syncNativeOverlay(settings));
+        }
+      },
       loading: () => _currentSettings = OverlaySettings.defaultSettings,
       error: (_, __) => _currentSettings = OverlaySettings.defaultSettings,
     );
@@ -99,7 +109,7 @@ class _DesktopOverlayShellState extends ConsumerState<DesktopOverlayShell> {
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: dashboard.when(
-                      data: (model) => _OverlayTaskList(
+                      data: (model) => OverlayTaskList(
                         tasks: model.dueToday
                             .followedBy(model.upcoming)
                             .take(_currentSettings.maxVisibleTasks)
@@ -131,88 +141,21 @@ class _DesktopOverlayShellState extends ConsumerState<DesktopOverlayShell> {
       ),
     );
   }
-}
 
-class _OverlayTaskList extends StatelessWidget {
-  const _OverlayTaskList({required this.tasks});
-
-  final List<TaskListItem> tasks;
-
-  @override
-  Widget build(BuildContext context) {
-    if (tasks.isEmpty) {
-      return Text(
-        'No tasks pending',
-        style: Theme.of(context).textTheme.bodyMedium,
-      );
+  Future<void> _syncNativeOverlay(OverlaySettings settings) async {
+    if (!Platform.isMacOS || kIsWeb) {
+      return;
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('Life Hud', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        ...tasks.map((task) => _OverlayTaskTile(task: task)),
-      ],
-    );
+    if (!_nativeOverlayInitialized) {
+      await NativeOverlayController.instance.ensureVisible(settings);
+      _nativeOverlayInitialized = true;
+    } else {
+      await NativeOverlayController.instance.update(settings);
+    }
   }
 }
 
-class _OverlayTaskTile extends StatelessWidget {
-  const _OverlayTaskTile({required this.task});
-
-  final TaskListItem task;
-
-  @override
-  Widget build(BuildContext context) {
-    final dueIn = task.daysUntilDue <= 0 ? 'Today' : 'In ${task.daysUntilDue}d';
-    final nextRun = task.upcomingOccurrences.isNotEmpty
-        ? _formatNextRun(task.upcomingOccurrences.first)
-        : null;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.check_box_outline_blank, size: 14),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  task.label,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  dueIn,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                if (nextRun != null)
-                  Text(
-                    nextRun,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatNextRun(DateTime utc) {
-    final local = utc.toLocal();
-    return '${local.month.toString().padLeft(2, '0')}/${local.day.toString().padLeft(2, '0')} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-  }
-}
 
 bool get isDesktopOverlaySupported {
   if (kIsWeb) return false;

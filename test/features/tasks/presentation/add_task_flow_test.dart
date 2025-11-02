@@ -14,12 +14,10 @@ import 'package:lifehud/features/overlay/application/overlay_providers.dart';
 import 'package:lifehud/features/overlay/domain/overlay_settings.dart';
 import 'package:lifehud/features/tasks/application/task_providers.dart';
 import 'package:lifehud/features/tasks/data/task_repository.dart';
-import 'package:lifehud/features/tasks/presentation/today_tasks_page.dart';
 import 'package:lifehud/features/tasks/presentation/add_task_sheet.dart';
+import 'package:lifehud/features/tasks/presentation/today_tasks_page.dart';
 
 import '../../../test_utils/widget_test_utils.dart';
-
-final _binding = TestWidgetsFlutterBinding.ensureInitialized();
 
 void main() {
   setUpAll(() {
@@ -37,7 +35,9 @@ void main() {
     late TaskConfigStore configStore;
     late FileTaskRepository repository;
 
-    await _binding.runAsync(() async {
+    final binding = tester.binding;
+
+    await binding.runAsync(() async {
       tempDir = await Directory.systemTemp.createTemp('lifehud_add_task_flow');
       paths = await LifeHudPaths.initialize(overrideRoot: tempDir);
       deviceInfo = await DeviceInfoStore(paths: paths).loadOrCreate(
@@ -52,18 +52,18 @@ void main() {
     });
 
     addTearDown(() async {
-      await _binding.runAsync(() async {
+      await binding.runAsync(() async {
         if (await tempDir.exists()) {
           await tempDir.delete(recursive: true);
         }
       });
     });
 
-    _binding.window.physicalSizeTestValue = const Size(1200, 3000);
-    _binding.window.devicePixelRatioTestValue = 1.0;
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
-      _binding.window.clearPhysicalSizeTestValue();
-      _binding.window.clearDevicePixelRatioTestValue();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
     });
 
     await tester.pumpWidget(

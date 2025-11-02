@@ -11,7 +11,9 @@ Future<void> pumpUntilVisible(
   final stopwatch = Stopwatch()..start();
   while (finder.evaluate().isEmpty) {
     if (stopwatch.elapsed >= timeout) {
-      throw TestFailure('Timed out waiting for ${finder.description}.');
+      throw TestFailure(
+        'Timed out waiting for ${finder.describeMatch(Plurality.one)}.',
+      );
     }
     await tester.pump(pumpInterval);
   }

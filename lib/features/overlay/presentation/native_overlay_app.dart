@@ -1,0 +1,146 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../tasks/application/task_providers.dart';
+import '../application/overlay_providers.dart';
+import '../domain/overlay_settings.dart';
+import 'overlay_task_list.dart';
+
+class NativeOverlayApp extends StatelessWidget {
+  const NativeOverlayApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = ColorScheme.fromSeed(seedColor: Colors.blueGrey);
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      color: Colors.transparent,
+      theme: ThemeData(
+        colorScheme: colorScheme,
+        useMaterial3: true,
+        scaffoldBackgroundColor: Colors.transparent,
+      ),
+      home: const NativeOverlayWindow(),
+    );
+  }
+}
+
+class NativeOverlayWindow extends ConsumerStatefulWidget {
+  const NativeOverlayWindow({super.key});
+
+  @override
+  ConsumerState<NativeOverlayWindow> createState() => _NativeOverlayWindowState();
+}
+
+class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
+  bool _hovering = false;
+  bool _active = false;
+  Timer? _activationTimer;
+  OverlaySettings _currentSettings = OverlaySettings.defaultSettings;
+
+  @override
+  void dispose() {
+    _activationTimer?.cancel();
+    super.dispose();
+  }
+
+  void _handlePointerEnter(PointerEnterEvent event) {
+    _activationTimer?.cancel();
+    _hovering = true;
+    _activationTimer = Timer(_currentSettings.hoverActivation, () {
+      if (mounted && _hovering) {
+        setState(() => _active = true);
+      }
+    });
+  }
+
+  void _handlePointerExit(PointerExitEvent event) {
+    _hovering = false;
+    _activationTimer?.cancel();
+    if (mounted) {
+      setState(() => _active = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settingsAsync = ref.watch(overlaySettingsProvider);
+    settingsAsync.when(
+      data: (settings) => _currentSettings = settings,
+      loading: () => _currentSettings = OverlaySettings.defaultSettings,
+      error: (_, __) => _currentSettings = OverlaySettings.defaultSettings,
+    );
+
+    final dashboard = ref.watch(dashboardProvider);
+
+    return IgnorePointer(
+      ignoring: !_active,
+      child: MouseRegion(
+        onEnter: _handlePointerEnter,
+        onExit: _handlePointerExit,
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 250),
+          opacity: _active
+              ? _currentSettings.activeOpacity
+              : _currentSettings.inactiveOpacity,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHigh
+                      .withAlpha((0.7 * 255).round()),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .outline
+                        .withAlpha((0.4 * 255).round()),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withAlpha((0.2 * 255).round()),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: dashboard.when(
+                    data: (model) => OverlayTaskList(
+                      tasks: model.dueToday
+                          .followedBy(model.upcoming)
+                          .take(_currentSettings.maxVisibleTasks)
+                          .toList(),
+                    ),
+                    loading: () => const SizedBox(
+                      height: 80,
+                      child: Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                    error: (error, stack) => SizedBox(
+                      height: 80,
+                      child: Center(
+                        child: Text(
+                          'Overlay unavailable\n$error',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
