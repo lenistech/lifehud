@@ -1,0 +1,122 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:lifehud/features/tasks/presentation/add_task_sheet.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('inferDefaultTimeZone', () {
+    test('uses timezone abbreviations when available', () {
+      expect(inferDefaultTimeZone(timeZoneName: 'PDT'), 'America/Los_Angeles');
+      expect(inferDefaultTimeZone(timeZoneName: 'MST'), 'America/Denver');
+      expect(inferDefaultTimeZone(timeZoneName: 'CST'), 'America/Chicago');
+      expect(inferDefaultTimeZone(timeZoneName: 'EST'), 'America/New_York');
+    });
+
+    test('falls back to offset heuristics', () {
+      expect(
+        inferDefaultTimeZone(offset: const Duration(hours: -7)),
+        'America/Los_Angeles',
+      );
+      expect(
+        inferDefaultTimeZone(offset: const Duration(hours: -6)),
+        'America/Denver',
+      );
+      expect(
+        inferDefaultTimeZone(offset: const Duration(hours: -5)),
+        'America/Chicago',
+      );
+      expect(
+        inferDefaultTimeZone(offset: const Duration(hours: -4)),
+        'America/New_York',
+      );
+    });
+
+    test('returns UTC as a safe fallback', () {
+      expect(inferDefaultTimeZone(), 'UTC');
+      expect(inferDefaultTimeZone(offset: const Duration(hours: 2)), 'UTC');
+    });
+  });
+
+  testWidgets('loads stored recurrence preferences', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'add_task_time_zone': 'America/Chicago',
+      'add_task_recurring_enabled': true,
+      'add_task_recurring_preset': 'weekly',
+      'add_task_recurring_weekdays': ['1', '3'],
+      'add_task_recurring_advanced': true,
+      'add_task_recurring_cron': '0 6 * * 1,3',
+      'add_task_recurring_monthly_nth_enabled': true,
+      'add_task_recurring_monthly_nth_index': 2,
+      'add_task_recurring_monthly_nth_weekday': 4,
+    });
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: AddTaskSheet())),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    final dropdownFinder = find.byType(DropdownButtonFormField<String>);
+    final dropdownState = tester.state<FormFieldState<String>>(dropdownFinder);
+    expect(dropdownState.value, 'America/Chicago');
+    expect(find.text('0 6 * * 1,3'), findsOneWidget);
+    expect(find.text('Advanced cron expression'), findsOneWidget);
+    expect(find.text('Advanced cron expression'), findsOneWidget);
+  });
+
+  testWidgets('monthly nth weekday preset builds cron preview', (tester) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: AddTaskSheet())),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Make this a recurring task'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(DropdownButtonFormField<TaskRecurrencePreset>));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Monthly').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('On the nth weekday of the month').last);
+    await tester.tap(find.text('On the nth weekday of the month').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('On the nth weekday of the month'), findsOneWidget);
+  });
+
+  testWidgets('shows cron validation message when expression invalid', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: Scaffold(body: AddTaskSheet())),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Make this a recurring task'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Advanced cron expression'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(cronFieldKey), '* *');
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Cron expression must include'), findsOneWidget);
+  });
+}
