@@ -145,17 +145,15 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
                         );
 
                       final maxVisible = _currentSettings.maxVisibleTasks;
-                      final clippedCompleted = completedToday.take(maxVisible).toList();
-                      final remainingSlots =
-                          (maxVisible - clippedCompleted.length).clamp(0, maxVisible);
-                      final activeTasks = model.dueToday
-                          .followedBy(model.upcoming)
-                          .take(remainingSlots)
-                          .toList();
+                      final dueToday = model.dueToday.toList();
+                      final baseCount = completedToday.length + dueToday.length;
+                      final availableForUpcoming = (maxVisible - baseCount).clamp(0, 5);
+                      final upcoming = model.upcoming.take(availableForUpcoming).toList();
 
                       return OverlayTaskList(
-                        completedToday: clippedCompleted,
-                        tasks: activeTasks,
+                        completedToday: completedToday,
+                        dueToday: dueToday,
+                        upcoming: upcoming,
                         onHoverStart: _handleElementHoverStart,
                         onHoverEnd: _handleElementHoverEnd,
                         interactive: _active,

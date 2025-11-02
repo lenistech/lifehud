@@ -9,7 +9,8 @@ class OverlayTaskList extends StatelessWidget {
   const OverlayTaskList({
     super.key,
     required this.completedToday,
-    required this.tasks,
+    required this.dueToday,
+    required this.upcoming,
     required this.onHoverStart,
     required this.onHoverEnd,
     required this.interactive,
@@ -18,7 +19,8 @@ class OverlayTaskList extends StatelessWidget {
   });
 
   final List<CompletedTaskListItem> completedToday;
-  final List<TaskListItem> tasks;
+  final List<TaskListItem> dueToday;
+  final List<TaskListItem> upcoming;
   final VoidCallback onHoverStart;
   final VoidCallback onHoverEnd;
   final bool interactive;
@@ -40,10 +42,11 @@ class OverlayTaskList extends StatelessWidget {
         Theme.of(context).textTheme.bodyMedium?.copyWith(color: Colors.white) ??
         const TextStyle(color: Colors.white, fontSize: 14);
 
-    final hasActive = tasks.isNotEmpty;
     final hasCompleted = completedToday.isNotEmpty;
+    final hasDueToday = dueToday.isNotEmpty;
+    final hasUpcoming = upcoming.isNotEmpty;
 
-    if (!hasActive && !hasCompleted) {
+    if (!hasCompleted && !hasDueToday && !hasUpcoming) {
       return _HoverRegion(
         onEnter: onHoverStart,
         onExit: onHoverEnd,
@@ -67,6 +70,13 @@ class OverlayTaskList extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           if (hasCompleted)
+            _SectionHeading(
+              label: 'Completed Today',
+              bodyStyle: bodyStyle,
+              onHoverStart: onHoverStart,
+              onHoverEnd: onHoverEnd,
+            ),
+          if (hasCompleted)
             ...completedToday.map(
               (item) => _CompletedTile(
                 item: item,
@@ -75,18 +85,46 @@ class OverlayTaskList extends StatelessWidget {
                 onHoverEnd: onHoverEnd,
               ),
             ),
-          if (hasCompleted && hasActive) const SizedBox(height: 8),
-          ...tasks.map(
-            (task) => OverlayTaskTile(
-              task: task,
+          if (hasCompleted && (hasDueToday || hasUpcoming)) const SizedBox(height: 8),
+          if (hasDueToday)
+            _SectionHeading(
+              label: 'Due Today',
               bodyStyle: bodyStyle,
               onHoverStart: onHoverStart,
               onHoverEnd: onHoverEnd,
-              interactive: interactive,
-              isCompleting: completingTaskIds.contains(task.taskId),
-              onComplete: onComplete,
             ),
-          ),
+          if (hasDueToday)
+            ...dueToday.map(
+              (task) => OverlayTaskTile(
+                task: task,
+                bodyStyle: bodyStyle,
+                onHoverStart: onHoverStart,
+                onHoverEnd: onHoverEnd,
+                interactive: interactive,
+                isCompleting: completingTaskIds.contains(task.taskId),
+                onComplete: onComplete,
+              ),
+            ),
+          if (hasDueToday && hasUpcoming) const SizedBox(height: 8),
+          if (hasUpcoming)
+            _SectionHeading(
+              label: 'Upcoming',
+              bodyStyle: bodyStyle,
+              onHoverStart: onHoverStart,
+              onHoverEnd: onHoverEnd,
+            ),
+          if (hasUpcoming)
+            ...upcoming.map(
+              (task) => OverlayTaskTile(
+                task: task,
+                bodyStyle: bodyStyle,
+                onHoverStart: onHoverStart,
+                onHoverEnd: onHoverEnd,
+                interactive: interactive,
+                isCompleting: completingTaskIds.contains(task.taskId),
+                onComplete: onComplete,
+              ),
+            ),
         ],
       ),
     );
@@ -223,6 +261,39 @@ class _HoverRegion extends StatelessWidget {
         onExit();
       },
       child: child,
+    );
+  }
+}
+
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({
+    required this.label,
+    required this.bodyStyle,
+    required this.onHoverStart,
+    required this.onHoverEnd,
+  });
+
+  final String label;
+  final TextStyle bodyStyle;
+  final VoidCallback onHoverStart;
+  final VoidCallback onHoverEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: _HoverRegion(
+        onEnter: onHoverStart,
+        onExit: onHoverEnd,
+        child: Text(
+          label,
+          style: bodyStyle.copyWith(
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+            letterSpacing: 0.2,
+          ),
+        ),
+      ),
     );
   }
 }
