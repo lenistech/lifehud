@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -22,6 +19,7 @@ class NativeOverlayApp extends StatelessWidget {
         colorScheme: colorScheme,
         useMaterial3: true,
         scaffoldBackgroundColor: Colors.transparent,
+        canvasColor: Colors.transparent,
       ),
       home: const NativeOverlayWindow(),
     );
@@ -36,32 +34,49 @@ class NativeOverlayWindow extends ConsumerStatefulWidget {
 }
 
 class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
-  bool _hovering = false;
   bool _active = false;
-  Timer? _activationTimer;
   OverlaySettings _currentSettings = OverlaySettings.defaultSettings;
+  Object? _hoverActivationToken;
+  Object? _deactivationToken;
+  int _hoverCount = 0;
 
-  @override
-  void dispose() {
-    _activationTimer?.cancel();
-    super.dispose();
+  void _handleElementHoverStart() {
+    debugPrint('[overlay] hover start (count $_hoverCount)');
+    _hoverCount++;
+    _deactivationToken = null;
+    if (_hoverCount == 1) {
+      final token = Object();
+      _hoverActivationToken = token;
+      debugPrint('[overlay] scheduling activation in ${_currentSettings.hoverActivation}');
+      Future.delayed(_currentSettings.hoverActivation, () {
+        if (!mounted) return;
+        if (_hoverActivationToken != token) return;
+        if (_hoverCount > 0) {
+          debugPrint('[overlay] activating overlay');
+          setState(() => _active = true);
+        }
+      });
+    }
   }
 
-  void _handlePointerEnter(PointerEnterEvent event) {
-    _activationTimer?.cancel();
-    _hovering = true;
-    _activationTimer = Timer(_currentSettings.hoverActivation, () {
-      if (mounted && _hovering) {
-        setState(() => _active = true);
-      }
-    });
-  }
-
-  void _handlePointerExit(PointerExitEvent event) {
-    _hovering = false;
-    _activationTimer?.cancel();
-    if (mounted) {
-      setState(() => _active = false);
+  void _handleElementHoverEnd() {
+    debugPrint('[overlay] hover end (count $_hoverCount)');
+    if (_hoverCount == 0) {
+      return;
+    }
+    _hoverCount--;
+    if (_hoverCount == 0) {
+      final token = Object();
+      _deactivationToken = token;
+      debugPrint('[overlay] scheduling deactivation');
+      Future.delayed(const Duration(milliseconds: 150), () {
+        if (!mounted) return;
+        if (_deactivationToken != token) return;
+        if (_hoverCount == 0 && _active) {
+          debugPrint('[overlay] deactivating overlay');
+          setState(() => _active = false);
+        }
+      });
     }
   }
 
@@ -76,62 +91,44 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
 
     final dashboard = ref.watch(dashboardProvider);
 
-    return IgnorePointer(
-      ignoring: !_active,
-      child: MouseRegion(
-        onEnter: _handlePointerEnter,
-        onExit: _handlePointerExit,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 250),
-          opacity: _active
-              ? _currentSettings.activeOpacity
-              : _currentSettings.inactiveOpacity,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+    return SizedBox.expand(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 250),
+        opacity:
+            _active ? _currentSettings.activeOpacity : _currentSettings.inactiveOpacity,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey.withOpacity(0.4), width: 1),
+              borderRadius: BorderRadius.circular(4),
+            ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 320),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHigh
-                      .withAlpha((0.7 * 255).round()),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .outline
-                        .withAlpha((0.4 * 255).round()),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: dashboard.when(
+                  data: (model) => OverlayTaskList(
+                    tasks: model.dueToday
+                        .followedBy(model.upcoming)
+                        .take(_currentSettings.maxVisibleTasks)
+                        .toList(),
+                    onHoverStart: _handleElementHoverStart,
+                    onHoverEnd: _handleElementHoverEnd,
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withAlpha((0.2 * 255).round()),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+                  loading: () => const SizedBox(
+                    height: 80,
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                  ],
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: dashboard.when(
-                    data: (model) => OverlayTaskList(
-                      tasks: model.dueToday
-                          .followedBy(model.upcoming)
-                          .take(_currentSettings.maxVisibleTasks)
-                          .toList(),
-                    ),
-                    loading: () => const SizedBox(
-                      height: 80,
-                      child: Center(
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    ),
-                    error: (error, stack) => SizedBox(
-                      height: 80,
-                      child: Center(
-                        child: Text(
-                          'Overlay unavailable\n$error',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                  ),
+                  error: (error, stack) => SizedBox(
+                    height: 80,
+                    child: Center(
+                      child: Text(
+                        'Overlay unavailable\n$error',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
                   ),
@@ -142,5 +139,12 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
         ),
       ),
     );
+  }
+
+  @override
+  void dispose() {
+    _hoverActivationToken = null;
+    _deactivationToken = null;
+    super.dispose();
   }
 }

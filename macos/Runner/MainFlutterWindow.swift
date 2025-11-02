@@ -91,12 +91,18 @@ final class OverlayWindowController {
     window.isOpaque = false
     window.hasShadow = true
     window.hidesOnDeactivate = false
+    window.acceptsMouseMovedEvents = true
+    window.becomesKeyOnlyIfNeeded = true
+    window.ignoresMouseEvents = false
 
     if let overlayController = ensureFlutterController() {
       window.contentViewController = overlayController
       overlayController.view.wantsLayer = true
       overlayController.view.layer?.cornerRadius = 12
-      overlayController.view.layer?.masksToBounds = true
+      overlayController.view.layer?.masksToBounds = false
+      overlayController.view.layer?.backgroundColor = NSColor.clear.cgColor
+      overlayController.backgroundColor = NSColor.clear
+      overlayController.view.window?.isOpaque = false
     }
 
     panel = window
