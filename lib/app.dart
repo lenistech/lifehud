@@ -48,7 +48,12 @@ class OverlayBootstrapper extends ConsumerWidget {
       return child;
     }
 
-    ref.listen<AsyncValue<OverlaySettings>>(overlaySettingsProvider, (previous, next) {
+    ref.watch(_overlayFocusObserverProvider);
+
+    ref.listen<AsyncValue<OverlaySettings>>(overlaySettingsProvider, (
+      previous,
+      next,
+    ) {
       next.whenData((settings) async {
         await NativeOverlayController.instance.ensureVisible(settings);
         await NativeOverlayController.instance.update(settings);
@@ -63,3 +68,30 @@ class OverlayBootstrapper extends ConsumerWidget {
 }
 
 bool get isNativeOverlaySupported => !kIsWeb && Platform.isMacOS;
+
+final _overlayFocusObserverProvider = Provider<_OverlayFocusObserver>((ref) {
+  final observer = _OverlayFocusObserver();
+  ref.onDispose(observer.dispose);
+  return observer;
+});
+
+class _OverlayFocusObserver with WidgetsBindingObserver {
+  _OverlayFocusObserver() {
+    WidgetsBinding.instance.addObserver(this);
+    _sync(WidgetsBinding.instance.lifecycleState);
+  }
+
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sync(state);
+  }
+
+  void _sync(AppLifecycleState? state) {
+    final isActive = state == null || state == AppLifecycleState.resumed;
+    NativeOverlayController.instance.setHostActive(isActive);
+  }
+}

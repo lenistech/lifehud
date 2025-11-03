@@ -62,6 +62,8 @@ final class OverlayWindowController {
   private var panel: NSPanel?
   private var flutterEngine: FlutterEngine?
   private var flutterViewController: FlutterViewController?
+  private var overlayChannel: FlutterMethodChannel?
+  private var pendingHostActive: Bool = false
 
   private init() {}
 
@@ -108,6 +110,7 @@ final class OverlayWindowController {
     if let overlayController = ensureFlutterController() {
       window.contentViewController = overlayController
       OverlayChannelRegistrar.shared.configure(for: overlayController)
+      configureOverlayChannel(for: overlayController)
       overlayController.view.wantsLayer = true
       overlayController.view.layer?.cornerRadius = 12
       overlayController.view.layer?.masksToBounds = false
@@ -153,9 +156,28 @@ final class OverlayWindowController {
 
     if flutterViewController == nil, let engine = flutterEngine {
       flutterViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+      if let controller = flutterViewController {
+        configureOverlayChannel(for: controller)
+      }
     }
 
     return flutterViewController
+  }
+
+  private func configureOverlayChannel(for controller: FlutterViewController) {
+    if overlayChannel != nil { return }
+    overlayChannel = FlutterMethodChannel(
+      name: "lifehud/overlay_control",
+      binaryMessenger: controller.engine.binaryMessenger
+    )
+    overlayChannel?.invokeMethod("setHostActive", arguments: pendingHostActive)
+  }
+
+  func setHostActive(_ active: Bool) {
+    pendingHostActive = active
+    guard let controller = ensureFlutterController() else { return }
+    configureOverlayChannel(for: controller)
+    overlayChannel?.invokeMethod("setHostActive", arguments: active)
   }
 }
 
@@ -188,6 +210,10 @@ final class OverlayChannelRegistrar {
         result(nil)
       case "hide":
         OverlayWindowController.shared.hide()
+        result(nil)
+      case "setHostActive":
+        let active = call.arguments as? Bool ?? false
+        OverlayWindowController.shared.setHostActive(active)
         result(nil)
       case "activate":
         OverlayWindowController.shared.activate()

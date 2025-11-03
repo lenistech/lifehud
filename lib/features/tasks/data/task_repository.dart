@@ -15,6 +15,7 @@ import '../domain/cron_schedule.dart';
 import '../domain/task_models.dart';
 import '../domain/task_view_models.dart';
 import '../domain/task_visibility.dart';
+import 'task_change_signal.dart';
 
 abstract class TaskRepository {
   Future<TaskDashboard> loadDashboard(DateTime reference);
@@ -57,16 +58,19 @@ class FileTaskRepository implements TaskRepository {
     required DeviceInfo deviceInfo,
     TaskConfigStore? configStore,
     Uuid? uuid,
+    TaskChangeSignal? changeSignal,
   }) : _paths = paths,
        _deviceInfo = deviceInfo,
        _configStore =
            configStore ?? TaskConfigStore(paths: paths, deviceInfo: deviceInfo),
-       _uuid = uuid ?? const Uuid();
+       _uuid = uuid ?? const Uuid(),
+       _changeSignal = changeSignal;
 
   final LifeHudPaths _paths;
   final DeviceInfo _deviceInfo;
   final TaskConfigStore _configStore;
   final Uuid _uuid;
+  final TaskChangeSignal? _changeSignal;
 
   static const int _defaultNoteLength = 2000;
 
@@ -237,6 +241,7 @@ class FileTaskRepository implements TaskRepository {
     );
 
     await _configStore.save(updatedEnvelope);
+    _changeSignal?.notify();
 
     final occurrence = TaskOccurrence(
       taskId: task.id,
@@ -257,6 +262,7 @@ class FileTaskRepository implements TaskRepository {
 
     final activeFile = await _resolveActiveFile(task.id);
     await writeJsonAtomically(target: activeFile, json: occurrence.toJson());
+    _changeSignal?.notify();
 
     return TaskListItem(
       taskId: task.id,
@@ -386,6 +392,7 @@ class FileTaskRepository implements TaskRepository {
       target: activeFile,
       json: nextOccurrence.toJson(),
     );
+    _changeSignal?.notify();
   }
 
   @override
@@ -422,6 +429,7 @@ class FileTaskRepository implements TaskRepository {
     );
 
     await writeJsonAtomically(target: activeFile, json: updated.toJson());
+    _changeSignal?.notify();
   }
 
   @override
@@ -512,6 +520,7 @@ class FileTaskRepository implements TaskRepository {
     );
 
     await writeJsonAtomically(target: file, json: updated.toJson());
+    _changeSignal?.notify();
   }
 
   void _validateNoteLength(int? maxLength, String notes) {

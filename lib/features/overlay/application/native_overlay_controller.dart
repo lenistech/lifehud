@@ -14,6 +14,7 @@ class NativeOverlayController {
   );
 
   bool _visible = false;
+  bool _hostActive = false;
 
   Future<void> ensureVisible(OverlaySettings settings) async {
     if (!Platform.isMacOS || kIsWeb) {
@@ -82,6 +83,21 @@ class NativeOverlayController {
       await _channel.invokeMethod('activate');
     } catch (error, stack) {
       debugPrint('Failed to focus native overlay: $error\n$stack');
+    }
+  }
+
+  Future<void> setHostActive(bool active) async {
+    if (!Platform.isMacOS || kIsWeb) {
+      return;
+    }
+    if (_hostActive == active) {
+      return;
+    }
+    _hostActive = active;
+    try {
+      await _channel.invokeMethod('setHostActive', active);
+    } catch (error, stack) {
+      debugPrint('Failed to update overlay focus: $error\n$stack');
     }
   }
 

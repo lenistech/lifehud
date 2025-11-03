@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../tasks/application/task_providers.dart';
@@ -50,36 +51,61 @@ class NativeOverlayWindow extends ConsumerStatefulWidget {
 }
 
 class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
-  bool _active = false;
+  static const MethodChannel _controlChannel = MethodChannel(
+    'lifehud/overlay_control',
+  );
+
+  bool _hoverActive = false;
+  bool _hostActive = false;
   OverlaySettings _currentSettings = OverlaySettings.defaultSettings;
   Object? _hoverActivationToken;
   Object? _deactivationToken;
   int _hoverCount = 0;
   final Set<String> _completingTaskIds = <String>{};
 
+  @override
+  void initState() {
+    super.initState();
+    _controlChannel.setMethodCallHandler(_handleControlMessage);
+  }
+
+  @override
+  void dispose() {
+    _controlChannel.setMethodCallHandler(null);
+    _hoverActivationToken = null;
+    _deactivationToken = null;
+    super.dispose();
+  }
+
+  Future<dynamic> _handleControlMessage(MethodCall call) async {
+    if (call.method == 'setHostActive') {
+      final active = call.arguments as bool? ?? false;
+      if (_hostActive != active) {
+        setState(() {
+          _hostActive = active;
+        });
+      }
+    }
+    return null;
+  }
+
   void _handleElementHoverStart() {
-    debugPrint('[overlay] hover start (count $_hoverCount)');
     _hoverCount++;
     _deactivationToken = null;
     if (_hoverCount == 1) {
       final token = Object();
       _hoverActivationToken = token;
-      debugPrint(
-        '[overlay] scheduling activation in ${_currentSettings.hoverActivation}',
-      );
       Future.delayed(_currentSettings.hoverActivation, () {
         if (!mounted) return;
         if (_hoverActivationToken != token) return;
         if (_hoverCount > 0) {
-          debugPrint('[overlay] activating overlay');
-          setState(() => _active = true);
+          setState(() => _hoverActive = true);
         }
       });
     }
   }
 
   void _handleElementHoverEnd() {
-    debugPrint('[overlay] hover end (count $_hoverCount)');
     if (_hoverCount == 0) {
       return;
     }
@@ -87,13 +113,11 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
     if (_hoverCount == 0) {
       final token = Object();
       _deactivationToken = token;
-      debugPrint('[overlay] scheduling deactivation');
       Future.delayed(const Duration(milliseconds: 150), () {
         if (!mounted) return;
         if (_deactivationToken != token) return;
-        if (_hoverCount == 0 && _active) {
-          debugPrint('[overlay] deactivating overlay');
-          setState(() => _active = false);
+        if (_hoverCount == 0 && _hoverActive) {
+          setState(() => _hoverActive = false);
         }
       });
     }
@@ -110,11 +134,12 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
 
     final dashboard = ref.watch(dashboardProvider);
     final history = ref.watch(historyProvider);
+    final overlayActive = _hostActive || _hoverActive;
 
     return SizedBox.expand(
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 250),
-        opacity: _active
+        opacity: overlayActive
             ? _currentSettings.activeOpacity
             : _currentSettings.inactiveOpacity,
         child: Padding(
@@ -132,23 +157,27 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
                   data: (model) => history.when(
                     data: (historyItems) {
                       final nowLocal = DateTime.now().toLocal();
-                      final completedToday = historyItems
-                          .where(
-                            (item) => _isSameCalendarDay(
-                              nowLocal,
-                              item.completedAt.toLocal(),
-                            ),
-                          )
-                          .toList()
-                        ..sort(
-                          (a, b) => b.completedAt.compareTo(a.completedAt),
-                        );
+                      final completedToday =
+                          historyItems
+                              .where(
+                                (item) => _isSameCalendarDay(
+                                  nowLocal,
+                                  item.completedAt.toLocal(),
+                                ),
+                              )
+                              .toList()
+                            ..sort(
+                              (a, b) => b.completedAt.compareTo(a.completedAt),
+                            );
 
                       final maxVisible = _currentSettings.maxVisibleTasks;
                       final dueToday = model.dueToday.toList();
                       final baseCount = completedToday.length + dueToday.length;
-                      final availableForUpcoming = (maxVisible - baseCount).clamp(0, 5);
-                      final upcoming = model.upcoming.take(availableForUpcoming).toList();
+                      final availableForUpcoming = (maxVisible - baseCount)
+                          .clamp(0, 5);
+                      final upcoming = model.upcoming
+                          .take(availableForUpcoming)
+                          .toList();
 
                       return OverlayTaskList(
                         completedToday: completedToday,
@@ -156,9 +185,10 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
                         upcoming: upcoming,
                         onHoverStart: _handleElementHoverStart,
                         onHoverEnd: _handleElementHoverEnd,
-                        interactive: _active,
+                        interactive: overlayActive,
                         completingTaskIds: _completingTaskIds,
-                        onComplete: (task) => _completeFromOverlay(context, task),
+                        onComplete: (task) =>
+                            _completeFromOverlay(context, task),
                       );
                     },
                     loading: () => const SizedBox(
@@ -183,13 +213,6 @@ class _NativeOverlayWindowState extends ConsumerState<NativeOverlayWindow> {
         ),
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    _hoverActivationToken = null;
-    _deactivationToken = null;
-    super.dispose();
   }
 
   Future<void> _completeFromOverlay(

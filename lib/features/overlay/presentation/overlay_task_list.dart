@@ -85,7 +85,8 @@ class OverlayTaskList extends StatelessWidget {
                 onHoverEnd: onHoverEnd,
               ),
             ),
-          if (hasCompleted && (hasDueToday || hasUpcoming)) const SizedBox(height: 8),
+          if (hasCompleted && (hasDueToday || hasUpcoming))
+            const SizedBox(height: 8),
           if (hasDueToday)
             _SectionHeading(
               label: 'Due Today',
@@ -253,11 +254,9 @@ class _HoverRegion extends StatelessWidget {
       opaque: false,
       cursor: cursor,
       onEnter: (_) {
-        debugPrint('[overlay] MouseRegion enter');
         onEnter();
       },
       onExit: (_) {
-        debugPrint('[overlay] MouseRegion exit');
         onExit();
       },
       child: child,
